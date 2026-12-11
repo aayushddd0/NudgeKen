@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Private - never upload
+.env
+data/
+logs/
+profile*.json
