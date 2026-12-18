@@ -83,3 +83,38 @@ def test_apply_trade_updates_cash_and_holdings():
     assert portfolio.cash == 950
     assert portfolio.holdings["MSFT"] == 0.5
     assert portfolio.trades_in_month(TODAY) == 1
+
+
+def make_us_profile():
+    # $10,000 income x 15% = $1,500 yearly cap
+    return make_profile(
+        status="us_resident",
+        limits=suggested_limits("us_resident", gross_income=10000),
+    )
+
+
+def test_yearly_cap_blocks_buy():
+    portfolio = make_portfolio()
+    portfolio.history = [
+        {"date": "2026-03-01", "ticker": "KO", "side": "buy", "shares": 20, "price": 74.0}
+    ]  # $1,480 already invested this year
+    trade = Trade("MSFT", "buy", 0.5, 100.0)  # +$50 -> $1,530, over $1,500
+    problems = check_trade(make_us_profile(), portfolio, trade, PRICES, TODAY)
+    assert any("yearly_invest_cap" in p for p in problems)
+
+
+def test_last_years_buys_dont_count():
+    portfolio = make_portfolio()
+    portfolio.history = [
+        {"date": "2025-03-01", "ticker": "KO", "side": "buy", "shares": 20, "price": 74.0}
+    ]
+    trade = Trade("MSFT", "buy", 0.5, 100.0)
+    problems = check_trade(make_us_profile(), portfolio, trade, PRICES, TODAY)
+    assert not any("yearly_invest_cap" in p for p in problems)
+
+
+def test_apply_trade_records_history():
+    portfolio = make_portfolio()
+    portfolio.apply_trade(Trade("MSFT", "buy", 0.5, 100.0), TODAY)
+    assert portfolio.history[-1]["date"] == "2026-12-17"
+    assert portfolio.bought_this_year(TODAY) == 50
