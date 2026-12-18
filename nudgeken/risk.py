@@ -51,6 +51,15 @@ def check_trade(
                 problems.append(
                     f"max_position_pct: {ticker} would be over {max_position}% of your portfolio"
                 )
+
+        yearly_cap = limits.get("yearly_invest_cap")
+        if yearly_cap is not None:
+            spent = portfolio.bought_this_year(today)
+            if spent + trade.amount > yearly_cap:
+                problems.append(
+                    f"yearly_invest_cap: ${spent:,.2f} already invested this year, "
+                    f"this trade would pass your ${yearly_cap:,.2f} cap"
+                )
     else:
         owned = portfolio.holdings.get(ticker, 0.0)
         if trade.shares > owned:

@@ -26,6 +26,7 @@ class Portfolio:
     holdings: dict[str, float] = field(default_factory=dict)  # ticker -> shares
     trade_month: str = ""        # e.g. "2026-12"
     trades_this_month: int = 0
+    history: list[dict] = field(default_factory=list)  # every trade ever made
 
     def total_value(self, prices: dict[str, float]) -> float:
         stock_value = sum(
@@ -48,8 +49,18 @@ class Portfolio:
         month = (today or date.today()).strftime("%Y-%m")
         return self.trades_this_month if self.trade_month == month else 0
 
+    def bought_this_year(self, today: date | None = None) -> float:
+        """Total dollars spent on buys this calendar year."""
+        year = str((today or date.today()).year)
+        return sum(
+            t["shares"] * t["price"]
+            for t in self.history
+            if t["side"] == "buy" and t["date"].startswith(year)
+        )
+
     def apply_trade(self, trade: Trade, today: date | None = None) -> None:
-        """Update cash, holdings and the monthly trade count."""
+        """Update cash, holdings, the monthly count and the trade history."""
+        today = today or date.today()
         ticker = trade.ticker.upper()
         if trade.side == "buy":
             self.cash -= trade.amount
@@ -60,7 +71,14 @@ class Portfolio:
             if self.holdings[ticker] <= 1e-9:
                 del self.holdings[ticker]
         self.trades_this_month = self.trades_in_month(today) + 1
-        self.trade_month = (today or date.today()).strftime("%Y-%m")
+        self.trade_month = today.strftime("%Y-%m")
+        self.history.append({
+            "date": today.isoformat(),
+            "ticker": ticker,
+            "side": trade.side,
+            "shares": trade.shares,
+            "price": trade.price,
+        })
 
 
 def save_portfolio(portfolio: Portfolio, path: Path = PORTFOLIO_PATH) -> None:

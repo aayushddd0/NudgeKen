@@ -57,7 +57,10 @@ def show_portfolio(profile, portfolio: Portfolio) -> None:
     print(f"  Total: ${portfolio.total_value(prices):,.2f}")
     cap = profile.limits.get("max_trades_per_month")
     print(f"  Trades this month: {portfolio.trades_in_month()} / {cap or 'no limit'}")
-
+        if portfolio.history:
+        print("  Recent trades:")
+        for t in portfolio.history[-5:]:
+            print(f"    {t['date']} {t['side'].upper()} {t['shares']} {t['ticker']} @ ${t['price']:,.2f}")    
 
 def paper_trade(profile, portfolio: Portfolio) -> None:
     ticker = input("\nTicker: ").strip().upper()
