@@ -52,7 +52,7 @@ flowchart LR
 
 ## Demo
 ![Demo](docs/demo.gif)
-
+Inside Docs folder named demo.gif
 ## Run it
 ```
 python -m venv venv
