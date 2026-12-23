@@ -16,6 +16,7 @@ from nudgeken.profile import (
     show_profile,
 )
 from nudgeken.risk import check_trade
+from nudgeken.suggest import compute_targets, suggest_rebalance
 
 
 def setup_portfolio() -> Portfolio:
@@ -57,10 +58,12 @@ def show_portfolio(profile, portfolio: Portfolio) -> None:
     print(f"  Total: ${portfolio.total_value(prices):,.2f}")
     cap = profile.limits.get("max_trades_per_month")
     print(f"  Trades this month: {portfolio.trades_in_month()} / {cap or 'no limit'}")
-        if portfolio.history:
+    print(f"  Watchlist: {', '.join(portfolio.watchlist) or 'empty'}")
+    if portfolio.history:
         print("  Recent trades:")
         for t in portfolio.history[-5:]:
-            print(f"    {t['date']} {t['side'].upper()} {t['shares']} {t['ticker']} @ ${t['price']:,.2f}")    
+            print(f"    {t['date']} {t['side'].upper()} {t['shares']} {t['ticker']} @ ${t['price']:,.2f}")
+
 
 def paper_trade(profile, portfolio: Portfolio) -> None:
     ticker = input("\nTicker: ").strip().upper()
@@ -91,6 +94,63 @@ def paper_trade(profile, portfolio: Portfolio) -> None:
         print("Cancelled.")
 
 
+def run_suggestions(profile, portfolio: Portfolio) -> None:
+    print(f"\nWatchlist: {', '.join(portfolio.watchlist) or 'empty'}")
+    extra = input("Add tickers to consider (comma separated, Enter to skip): ").strip()
+    if extra:
+        for ticker in extra.split(","):
+            ticker = ticker.strip().upper()
+            if ticker and ticker not in portfolio.watchlist:
+                portfolio.watchlist.append(ticker)
+        save_portfolio(portfolio)
+
+    tickers = sorted(set(portfolio.holdings) | set(portfolio.watchlist))
+    if len(tickers) < 2:
+        print("\nAdd at least 2 stocks (holdings + watchlist) so NudgeKen can suggest a mix.")
+        return
+
+    print("\nAnalyzing 1 year of prices...")
+    try:
+        targets = compute_targets(tickers, profile.limits.get("max_position_pct") or 100)
+    except Exception as error:
+        print(f"Couldn't analyze: {error}")
+        return
+    prices = fetch_prices(tickers)
+    if prices is None:
+        return
+
+    print("\nLowest-risk target mix:")
+    for ticker, weight in sorted(targets.items(), key=lambda kv: -kv[1]):
+        print(f"  {ticker}: {weight * 100:.1f}%")
+
+    suggestions = suggest_rebalance(profile, portfolio, prices, targets)
+    if not suggestions:
+        print("\nYour portfolio is close to its target. No trades suggested.")
+        return
+
+    print("\n=== NudgeKen suggestions ===")
+    for i, s in enumerate(suggestions, start=1):
+        t = s.trade
+        status = "OK" if s.allowed else "BLOCKED"
+        print(f"\n{i}. [{status}] {t.side.upper()} {t.shares} {t.ticker} (~${t.amount:,.2f})")
+        print(f"   Why: {s.reason}")
+        for problem in s.problems:
+            print(f"   - {problem}")
+
+    for s in suggestions:
+        if not s.allowed:
+            continue
+        t = s.trade
+        problems = check_trade(profile, portfolio, t, prices)  # re-check: earlier approvals change things
+        if problems:
+            print(f"\nSkipping {t.side} {t.ticker}: {problems[0]}")
+            continue
+        if ask_yes_no(f"\nApprove: {t.side.upper()} {t.shares} {t.ticker} for ~${t.amount:,.2f}?"):
+            portfolio.apply_trade(t)
+            save_portfolio(portfolio)
+            print("  Done.")
+
+
 def main() -> None:
     profile = load_profile()
     if profile is None:
@@ -105,7 +165,8 @@ def main() -> None:
         print("  3. Edit my limits")
         print("  4. View paper portfolio")
         print("  5. Make a paper trade")
-        print("  6. Quit")
+        print("  6. Get suggestions")
+        print("  7. Quit")
         choice = input("Enter a number: ").strip()
 
         if choice == "1":
@@ -122,13 +183,15 @@ def main() -> None:
             log_changes(old_profile, profile)
             save_profile(profile)
             print("\nLimits updated.")
-        elif choice in ("4", "5"):
+        elif choice in ("4", "5", "6"):
             portfolio = load_portfolio() or setup_portfolio()
             if choice == "4":
                 show_portfolio(profile, portfolio)
-            else:
+            elif choice == "5":
                 paper_trade(profile, portfolio)
-        elif choice == "6":
+            else:
+                run_suggestions(profile, portfolio)
+        elif choice == "7":
             print("Bye!")
             break
         else:
