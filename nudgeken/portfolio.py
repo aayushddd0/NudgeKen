@@ -27,6 +27,7 @@ class Portfolio:
     trade_month: str = ""        # e.g. "2026-12"
     trades_this_month: int = 0
     history: list[dict] = field(default_factory=list)  # every trade ever made
+    watchlist: list[str] = field(default_factory=list)  # stocks you'd consider buying
 
     def total_value(self, prices: dict[str, float]) -> float:
         stock_value = sum(
