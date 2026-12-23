@@ -6,7 +6,6 @@ import os
 
 from nudgeken.rules import STATUSES, get_rules
 
-
 DEFAULT_MODEL = "claude-haiku-5-5"
 
 SYSTEM_PROMPT = (
