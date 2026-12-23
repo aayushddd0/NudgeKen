@@ -1,6 +1,9 @@
 """NudgeKen entry point. Run with: python -m nudgeken.main"""
 
 from copy import deepcopy
+from dotenv import load_dotenv
+
+from nudgeken.briefing import get_briefing
 
 from nudgeken.market_data import get_latest_prices
 from nudgeken.portfolio import Portfolio, Trade, load_portfolio, save_portfolio
@@ -136,7 +139,8 @@ def run_suggestions(profile, portfolio: Portfolio) -> None:
         print(f"   Why: {s.reason}")
         for problem in s.problems:
             print(f"   - {problem}")
-
+        print("\n--- NudgeKen briefing ---")
+    print(get_briefing(profile, portfolio, prices, targets, suggestions))
     for s in suggestions:
         if not s.allowed:
             continue
@@ -152,6 +156,7 @@ def run_suggestions(profile, portfolio: Portfolio) -> None:
 
 
 def main() -> None:
+    load_dotenv()
     profile = load_profile()
     if profile is None:
         profile = run_onboarding()
