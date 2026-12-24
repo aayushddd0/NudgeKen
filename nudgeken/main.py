@@ -4,6 +4,7 @@ from copy import deepcopy
 from dotenv import load_dotenv
 
 from nudgeken.briefing import get_briefing
+from nudgeken.news import news_for
 
 from nudgeken.market_data import get_latest_prices
 from nudgeken.portfolio import Portfolio, Trade, load_portfolio, save_portfolio
@@ -126,6 +127,13 @@ def run_suggestions(profile, portfolio: Portfolio) -> None:
     for ticker, weight in sorted(targets.items(), key=lambda kv: -kv[1]):
         print(f"  {ticker}: {weight * 100:.1f}%")
 
+    news = {}
+    if ask_yes_no("\nCheck recent news for these stocks? (about 1 minute)"):
+        print("Reading recent headlines...")
+        news = news_for(tickers)
+        if not news:
+            print("  (No FINNHUB_API_KEY in .env, so news was skipped.)")
+
     suggestions = suggest_rebalance(profile, portfolio, prices, targets)
     if not suggestions:
         print("\nYour portfolio is close to its target. No trades suggested.")
@@ -137,10 +145,18 @@ def run_suggestions(profile, portfolio: Portfolio) -> None:
         status = "OK" if s.allowed else "BLOCKED"
         print(f"\n{i}. [{status}] {t.side.upper()} {t.shares} {t.ticker} (~${t.amount:,.2f})")
         print(f"   Why: {s.reason}")
+        summary = news.get(t.ticker)
+        if summary and summary.count:
+            print(f"   News: {summary.count} recent headlines, sentiment {summary.avg_sentiment:+.2f}")
+            if summary.alert and t.side == "buy":
+                print("   !! Recent news is strongly negative. Review it before approving.")
+                print(f'      "{summary.most_negative[:90]}"')
         for problem in s.problems:
             print(f"   - {problem}")
-        print("\n--- NudgeKen briefing ---")
-    print(get_briefing(profile, portfolio, prices, targets, suggestions))
+
+    print("\n--- NudgeKen briefing ---")
+    print(get_briefing(profile, portfolio, prices, targets, suggestions, news=news))
+
     for s in suggestions:
         if not s.allowed:
             continue
