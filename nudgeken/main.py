@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 
 from nudgeken.briefing import get_briefing
 from nudgeken.news import news_for
+from nudgeken.congress import ATTRIBUTION, congress_for
 
 from nudgeken.market_data import get_latest_prices
 from nudgeken.portfolio import Portfolio, Trade, load_portfolio, save_portfolio
@@ -134,6 +135,11 @@ def run_suggestions(profile, portfolio: Portfolio) -> None:
         if not news:
             print("  (No FINNHUB_API_KEY in .env, so news was skipped.)")
 
+    congress = {}
+    if ask_yes_no("Check recent Congress trades for these stocks? (free, a few seconds)"):
+        print("Reading STOCK Act disclosures...")
+        congress = congress_for(tickers)
+
     suggestions = suggest_rebalance(profile, portfolio, prices, targets)
     if not suggestions:
         print("\nYour portfolio is close to its target. No trades suggested.")
@@ -145,17 +151,30 @@ def run_suggestions(profile, portfolio: Portfolio) -> None:
         status = "OK" if s.allowed else "BLOCKED"
         print(f"\n{i}. [{status}] {t.side.upper()} {t.shares} {t.ticker} (~${t.amount:,.2f})")
         print(f"   Why: {s.reason}")
+
         summary = news.get(t.ticker)
         if summary and summary.count:
             print(f"   News: {summary.count} recent headlines, sentiment {summary.avg_sentiment:+.2f}")
             if summary.alert and t.side == "buy":
                 print("   !! Recent news is strongly negative. Review it before approving.")
                 print(f'      "{summary.most_negative[:90]}"')
+
+        c = congress.get(t.ticker)
+        if c and c.count:
+            late = f", about {c.avg_days_late:.0f} days late" if c.avg_days_late is not None else ""
+            print(
+                f"   Congress (90 days): {c.buys} buys, {c.sells} sales by {len(c.members)} member(s)"
+                f"; latest disclosed {c.latest_disclosure}{late}"
+            )
+
         for problem in s.problems:
             print(f"   - {problem}")
 
+    if congress:
+        print(f"\n{ATTRIBUTION}")
+
     print("\n--- NudgeKen briefing ---")
-    print(get_briefing(profile, portfolio, prices, targets, suggestions, news=news))
+    print(get_briefing(profile, portfolio, prices, targets, suggestions, news=news, congress=congress))
 
     for s in suggestions:
         if not s.allowed:

@@ -13,13 +13,14 @@ SYSTEM_PROMPT = (
     "user in plain English, in under 120 words. Use ONLY the facts given: never invent "
     "prices, news, or numbers. Never recommend trades that are not in the list, and never "
     "encourage getting around a BLOCKED rule. If recent news is given, mention any strongly "
-    "negative news as a reason to review carefully, without predicting prices. If the investor "
-    "is an international student, briefly note that the bot keeps their trading passive. "
-    "End with: 'This is not financial advice.'"
+    "negative news as a reason to review carefully, without predicting prices. If Congress "
+    "trades are given, mention them as context and note they were disclosed weeks late. "
+    "If the investor is an international student, briefly note that the bot keeps their "
+    "trading passive. End with: 'This is not financial advice.'"
 )
 
 
-def build_context(profile, portfolio, prices, targets, suggestions, news=None) -> str:
+def build_context(profile, portfolio, prices, targets, suggestions, news=None, congress=None) -> str:
     """Turn the numbers into a short fact sheet for the LLM."""
     total = portfolio.total_value(prices)
     weights = portfolio.weights(prices)
@@ -57,6 +58,14 @@ def build_context(profile, portfolio, prices, targets, suggestions, news=None) -
                     f'- {ticker}: {n.count} headlines, average {n.avg_sentiment:+.2f}; '
                     f'most negative: "{n.most_negative}"'
                 )
+    if congress:
+        lines.append("Congress trades in the last 90 days (STOCK Act disclosures). Context only:")
+        for ticker, c in congress.items():
+            if c.count:
+                late = f", disclosed about {c.avg_days_late:.0f} days after trading" if c.avg_days_late is not None else ""
+                lines.append(
+                    f"- {ticker}: {c.buys} buys, {c.sells} sales by {len(c.members)} member(s){late}"
+                )
     return "\n".join(lines)
 
 
@@ -93,10 +102,10 @@ def ai_briefing(context: str, client=None, model: str | None = None) -> str | No
     return "".join(block.text for block in message.content if block.type == "text").strip()
 
 
-def get_briefing(profile, portfolio, prices, targets, suggestions, client=None, news=None) -> str:
+def get_briefing(profile, portfolio, prices, targets, suggestions, client=None, news=None, congress=None) -> str:
     """AI briefing if possible, otherwise the simple fallback. Never crashes the app."""
     try:
-        context = build_context(profile, portfolio, prices, targets, suggestions, news)
+        context = build_context(profile, portfolio, prices, targets, suggestions, news, congress)
         text = ai_briefing(context, client)
         if text:
             return text

@@ -24,6 +24,9 @@ answer can never become a bad trade.
   own numbers. Falls back to a rule-based briefing with no API key or on any error.
 - **Approve-before-trade:** each suggestion is re-checked against the latest portfolio right
   before you approve it.
+  - **Congress trade context:** recent STOCK Act disclosures for each suggested stock, including how
+  many days late they were disclosed. Shown as context only, never as a trade trigger.
+  Congress trade data: [Bargo](https://www.bargo.ai/free-apis/congress).
 
 ## Architecture
 
