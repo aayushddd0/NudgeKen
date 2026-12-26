@@ -74,7 +74,8 @@ Optional: add `ANTHROPIC_API_KEY=your_key` to a `.env` file for AI-written brief
 - [x] AI briefing with offline fallback
 - [ ] Daily loss limit
 - [x] News sentiment signals (from my [news sentiment project](https://github.com/aayushddd0/news-sentiment-signal))
-- [ ] Politician-trade and influencer signals
+- [x] Politician-trade influencer signals
+- [ ] Influencer signals
 - [ ] Phone notifications with one-tap approve
 - [ ] Real trading through Robinhood's agentic account, after extended paper testing
 
