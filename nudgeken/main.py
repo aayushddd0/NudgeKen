@@ -1,17 +1,30 @@
 """NudgeKen entry point. Run with: python -m nudgeken.main"""
 
+import time
 from copy import deepcopy
+from datetime import date
+import os
+from itertools import count
+
+from nudgeken.ai_extract import extract_calls
+from nudgeken.inbox import INBOX_MINUTES, handle_event
+
 from dotenv import load_dotenv
 
 from nudgeken.briefing import get_briefing
-from nudgeken.news import news_for
-from nudgeken.congress import ATTRIBUTION, congress_for
-import time
-
+from nudgeken.congress import ATTRIBUTION
 from nudgeken.engine import analyze
-from nudgeken.notify import APPROVAL_MINUTES, TelegramBot, process_taps, send_for_approval
-
+from nudgeken.influencers import (
+    BENCHMARK,
+    InfluencerCall,
+    extract_tickers,
+    load_calls,
+    make_calls,
+    save_calls,
+    track_record,
+)
 from nudgeken.market_data import get_latest_prices
+from nudgeken.notify import APPROVAL_MINUTES, TelegramBot, process_taps, send_for_approval
 from nudgeken.portfolio import Portfolio, Trade, load_portfolio, save_portfolio
 from nudgeken.profile import (
     ask_choice,
@@ -25,7 +38,6 @@ from nudgeken.profile import (
     show_profile,
 )
 from nudgeken.risk import check_trade
-from nudgeken.suggest import compute_targets, suggest_rebalance
 
 
 def setup_portfolio() -> Portfolio:
@@ -103,6 +115,29 @@ def paper_trade(profile, portfolio: Portfolio) -> None:
         print("Cancelled.")
 
 
+def print_context(ticker: str, side: str, a) -> None:
+    """News, Congress and influencer context for one suggestion."""
+    n = a.news.get(ticker)
+    if n and n.count:
+        print(f"   News: {n.count} recent headlines, sentiment {n.avg_sentiment:+.2f}")
+        if n.alert and side == "buy":
+            print("   !! Recent news is strongly negative. Review it before approving.")
+            print(f'      "{n.most_negative[:90]}"')
+    c = a.congress.get(ticker)
+    if c and c.count:
+        late = f", about {c.avg_days_late:.0f} days late" if c.avg_days_late is not None else ""
+        print(
+            f"   Congress (90 days): {c.buys} buys, {c.sells} sales by {len(c.members)} member(s)"
+            f"; latest disclosed {c.latest_disclosure}{late}"
+        )
+    i = a.influencers.get(ticker)
+    if i and i.count:
+        print(
+            f"   Influencers (your log, 60 days): {i.buys} buy, {i.sells} sell calls "
+            f"by {', '.join(i.influencers)}"
+        )
+
+
 def run_suggestions(profile, portfolio: Portfolio) -> None:
     print(f"\nWatchlist: {', '.join(portfolio.watchlist) or 'empty'}")
     extra = input("Add tickers to consider (comma separated, Enter to skip): ").strip()
@@ -113,78 +148,49 @@ def run_suggestions(profile, portfolio: Portfolio) -> None:
                 portfolio.watchlist.append(ticker)
         save_portfolio(portfolio)
 
-    tickers = sorted(set(portfolio.holdings) | set(portfolio.watchlist))
-    if len(tickers) < 2:
-        print("\nAdd at least 2 stocks (holdings + watchlist) so NudgeKen can suggest a mix.")
-        return
-
+    with_news = ask_yes_no("\nCheck recent news? (about 1 minute)")
+    with_congress = ask_yes_no("Check recent Congress trades? (a few seconds)")
     print("\nAnalyzing 1 year of prices...")
     try:
-        targets = compute_targets(tickers, profile.limits.get("max_position_pct") or 100)
+        a = analyze(profile, portfolio, with_news, with_congress)
     except Exception as error:
         print(f"Couldn't analyze: {error}")
         return
-    prices = fetch_prices(tickers)
-    if prices is None:
-        return
+    if with_news and not a.news:
+        print("  (No FINNHUB_API_KEY in .env, so news was skipped.)")
 
     print("\nLowest-risk target mix:")
-    for ticker, weight in sorted(targets.items(), key=lambda kv: -kv[1]):
+    for ticker, weight in sorted(a.targets.items(), key=lambda kv: -kv[1]):
         print(f"  {ticker}: {weight * 100:.1f}%")
 
-    news = {}
-    if ask_yes_no("\nCheck recent news for these stocks? (about 1 minute)"):
-        print("Reading recent headlines...")
-        news = news_for(tickers)
-        if not news:
-            print("  (No FINNHUB_API_KEY in .env, so news was skipped.)")
-
-    congress = {}
-    if ask_yes_no("Check recent Congress trades for these stocks? (free, a few seconds)"):
-        print("Reading STOCK Act disclosures...")
-        congress = congress_for(tickers)
-
-    suggestions = suggest_rebalance(profile, portfolio, prices, targets)
-    if not suggestions:
+    if not a.suggestions:
         print("\nYour portfolio is close to its target. No trades suggested.")
         return
 
     print("\n=== NudgeKen suggestions ===")
-    for i, s in enumerate(suggestions, start=1):
+    for i, s in enumerate(a.suggestions, start=1):
         t = s.trade
         status = "OK" if s.allowed else "BLOCKED"
         print(f"\n{i}. [{status}] {t.side.upper()} {t.shares} {t.ticker} (~${t.amount:,.2f})")
         print(f"   Why: {s.reason}")
-
-        summary = news.get(t.ticker)
-        if summary and summary.count:
-            print(f"   News: {summary.count} recent headlines, sentiment {summary.avg_sentiment:+.2f}")
-            if summary.alert and t.side == "buy":
-                print("   !! Recent news is strongly negative. Review it before approving.")
-                print(f'      "{summary.most_negative[:90]}"')
-
-        c = congress.get(t.ticker)
-        if c and c.count:
-            late = f", about {c.avg_days_late:.0f} days late" if c.avg_days_late is not None else ""
-            print(
-                f"   Congress (90 days): {c.buys} buys, {c.sells} sales by {len(c.members)} member(s)"
-                f"; latest disclosed {c.latest_disclosure}{late}"
-            )
-
+        print_context(t.ticker, t.side, a)
         for problem in s.problems:
             print(f"   - {problem}")
 
-    if congress:
+    if a.congress:
         print(f"\n{ATTRIBUTION}")
 
     print("\n--- NudgeKen briefing ---")
-    print(get_briefing(profile, portfolio, prices, targets, suggestions, news=news, congress=congress))
+    print(get_briefing(
+        profile, portfolio, a.prices, a.targets, a.suggestions,
+        news=a.news, congress=a.congress, influencers=a.influencers,
+    ))
 
-    for s in suggestions:
+    for s in a.suggestions:
         if not s.allowed:
             continue
         t = s.trade
-        problems = check_trade(profile, portfolio, t, prices)  # re-check: earlier approvals change things
+        problems = check_trade(profile, portfolio, t, a.prices)  # re-check: earlier approvals change things
         if problems:
             print(f"\nSkipping {t.side} {t.ticker}: {problems[0]}")
             continue
@@ -192,6 +198,7 @@ def run_suggestions(profile, portfolio: Portfolio) -> None:
             portfolio.apply_trade(t)
             save_portfolio(portfolio)
             print("  Done.")
+
 
 def phone_approvals(profile, portfolio: Portfolio) -> None:
     bot = TelegramBot.from_env()
@@ -208,11 +215,12 @@ def phone_approvals(profile, portfolio: Portfolio) -> None:
         return
 
     briefing = get_briefing(
-        profile, portfolio, a.prices, a.targets, a.suggestions, news=a.news, congress=a.congress
+        profile, portfolio, a.prices, a.targets, a.suggestions,
+        news=a.news, congress=a.congress, influencers=a.influencers,
     )
     if a.congress:
         briefing += f"\n\n{ATTRIBUTION}"
-    pending = send_for_approval(bot, a.suggestions, briefing, a.news, a.congress)
+    pending = send_for_approval(bot, a.suggestions, briefing, a.news, a.congress, a.influencers)
     if not pending:
         print("Sent the briefing to your phone. No allowed trades to approve right now.")
         return
@@ -233,6 +241,112 @@ def phone_approvals(profile, portfolio: Portfolio) -> None:
     except KeyboardInterrupt:
         print("\nStopped waiting.")
     print("Phone approvals finished.")
+
+
+def log_influencer(portfolio: Portfolio) -> None:
+    calls = load_calls()
+    known = sorted({c.influencer for c in calls})
+    if known:
+        print(f"\nInfluencers you've logged: {', '.join(known)}")
+    name = input("\nInfluencer name or handle (e.g. charan.invests): ").strip().lstrip("@")
+    if not name:
+        return
+
+    text = input("Paste the post caption (or press Enter to type tickers): ").strip()
+    tickers = extract_tickers(text) if text else []
+    if tickers:
+        print(f"Found tickers: {', '.join(tickers)}")
+    if not tickers or not ask_yes_no("Use these tickers?"):
+        typed = input("Tickers (comma separated): ")
+        tickers = [t.strip().upper() for t in typed.split(",") if t.strip()]
+    if not tickers:
+        return
+
+    prices = fetch_prices(tickers + [BENCHMARK])
+    if prices is None or BENCHMARK not in prices:
+        print("Couldn't get prices, so nothing was logged.")
+        return
+
+    today = date.today().isoformat()
+    for ticker in tickers:
+        if ticker not in prices:
+            print(f"  No price for {ticker}, skipped.")
+            continue
+        side = ask_choice(
+            f"Was {name} buying or selling {ticker}?",
+            {"buy": "Buying / bullish", "sell": "Selling / bearish"},
+        )
+        calls.append(InfluencerCall(name, ticker, side, today, prices[ticker], prices[BENCHMARK], note=text[:200]))
+        if side == "buy" and ticker not in portfolio.watchlist and ticker not in portfolio.holdings:
+            portfolio.watchlist.append(ticker)
+            print(f"  Added {ticker} to your watchlist.")
+    save_calls(calls)
+    save_portfolio(portfolio)
+    print("Logged. NudgeKen will show these as context and track how they perform.")
+
+
+def show_track_record() -> None:
+    calls = load_calls()
+    if not calls:
+        print("\nNo influencer calls logged yet. Use option 8 first.")
+        return
+    prices = fetch_prices(sorted({c.ticker for c in calls}) + [BENCHMARK])
+    if prices is None:
+        return
+    print("\n--- Influencer track record (vs. SPY since each call was logged) ---")
+    for row in track_record(calls, prices):
+        print(
+            f"  {row['influencer']}: {row['calls']} call(s), average {row['avg_vs_spy_pct']:+.1f}% vs SPY, "
+            f"beat SPY {row['hit_rate_pct']:.0f}% of the time"
+        )
+    print("  (A few calls is mostly luck. Judge an influencer after 20+ calls.)")
+
+def influencer_inbox(portfolio: Portfolio) -> None:
+    bot = TelegramBot.from_env()
+    if bot is None:
+        print("\nAdd TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env first.")
+        return
+    if not os.getenv("ANTHROPIC_API_KEY"):
+        print("\nAI reading needs ANTHROPIC_API_KEY in .env. Until then, use option 8 to log by hand.")
+        return
+
+    def on_log(x, note):
+        tickers = [c.ticker for c in x.calls]
+        prices = fetch_prices(tickers + [BENCHMARK])
+        if not prices or BENCHMARK not in prices:
+            return "Couldn't get prices, so nothing was logged."
+        new = make_calls(x.influencer, [(c.ticker, c.side) for c in x.calls], prices, date.today().isoformat(), note)
+        calls = load_calls()
+        calls.extend(new)
+        save_calls(calls)
+        for c in new:
+            if c.side == "buy" and c.ticker not in portfolio.watchlist and c.ticker not in portfolio.holdings:
+                portfolio.watchlist.append(c.ticker)
+        save_portfolio(portfolio)
+        print(f"  Logged {len(new)} call(s) from {x.influencer}")
+        message = f"Logged {len(new)} call(s) from {x.influencer}: " + ", ".join(f"{c.side} {c.ticker}" for c in new)
+        missing = sorted(set(tickers) - {c.ticker for c in new})
+        if missing:
+            message += f"\nNo price found for: {', '.join(missing)}"
+        return message
+
+    keys = count(1)
+    pending = {}
+    bot.send(
+        f"📥 NudgeKen inbox is open for {INBOX_MINUTES} minutes.\n"
+        "Send a screenshot of an influencer's post (as a photo) or paste the caption.\n"
+        "If the handle isn't visible, type it in the photo caption, e.g. @charan.invests"
+    )
+    print(f"\nInbox open for {INBOX_MINUTES} minutes. Send screenshots or captions to your bot.")
+    print("(Press Ctrl+C to close it early.)")
+    deadline = time.time() + INBOX_MINUTES * 60
+    try:
+        while time.time() < deadline:
+            for event in bot.poll():
+                handle_event(bot, event, pending, extract_calls, on_log, lambda: str(next(keys)))
+    except KeyboardInterrupt:
+        print("\nInbox closed.")
+    bot.send("📥 Inbox closed.")
 def main() -> None:
     load_dotenv()
     profile = load_profile()
@@ -250,7 +364,10 @@ def main() -> None:
         print("  5. Make a paper trade")
         print("  6. Get suggestions")
         print("  7. Send suggestions to my phone")
-        print("  8. Quit")
+        print("  8. Log an influencer call")
+        print("  9. Influencer track record")
+        print("  10. Influencer inbox (AI reads posts you send to your bot)")
+        print("  11. Quit")
         choice = input("Enter a number: ").strip()
 
         if choice == "1":
@@ -267,7 +384,7 @@ def main() -> None:
             log_changes(old_profile, profile)
             save_profile(profile)
             print("\nLimits updated.")
-        elif choice in ("4", "5", "6", "7"):
+        elif choice in ("4", "5", "6", "7", "8"):
             portfolio = load_portfolio() or setup_portfolio()
             if choice == "4":
                 show_portfolio(profile, portfolio)
@@ -275,9 +392,15 @@ def main() -> None:
                 paper_trade(profile, portfolio)
             elif choice == "6":
                 run_suggestions(profile, portfolio)
-            else:
+            elif choice == "7":
                 phone_approvals(profile, portfolio)
-        elif choice == "8":
+            else:
+                log_influencer(portfolio)
+        elif choice == "9":
+            show_track_record()
+        elif choice == "10":
+            influencer_inbox(load_portfolio() or setup_portfolio())
+        elif choice == "11":
             print("Bye!")
             break
         else:
