@@ -15,12 +15,15 @@ SYSTEM_PROMPT = (
     "encourage getting around a BLOCKED rule. If recent news is given, mention any strongly "
     "negative news as a reason to review carefully, without predicting prices. If Congress "
     "trades are given, mention them as context and note they were disclosed weeks late. "
-    "If the investor is an international student, briefly note that the bot keeps their "
-    "trading passive. End with: 'This is not financial advice.'"
+    "If influencer calls are given, treat them as unverified opinions, never as a reason on "
+    "their own. If the investor is an international student, briefly note that the bot keeps "
+    "their trading passive. End with: 'This is not financial advice.'"
 )
 
 
-def build_context(profile, portfolio, prices, targets, suggestions, news=None, congress=None) -> str:
+def build_context(
+    profile, portfolio, prices, targets, suggestions, news=None, congress=None, influencers=None
+) -> str:
     """Turn the numbers into a short fact sheet for the LLM."""
     total = portfolio.total_value(prices)
     weights = portfolio.weights(prices)
@@ -66,6 +69,16 @@ def build_context(profile, portfolio, prices, targets, suggestions, news=None, c
                 lines.append(
                     f"- {ticker}: {c.buys} buys, {c.sells} sales by {len(c.members)} member(s){late}"
                 )
+    if influencers:
+        lines.append(
+            "Influencer calls the user logged manually in the last 60 days "
+            "(unverified opinions, context only):"
+        )
+        for ticker, i in influencers.items():
+            if i.count:
+                lines.append(
+                    f"- {ticker}: {i.buys} buy, {i.sells} sell calls by {', '.join(i.influencers)}"
+                )
     return "\n".join(lines)
 
 
@@ -102,10 +115,15 @@ def ai_briefing(context: str, client=None, model: str | None = None) -> str | No
     return "".join(block.text for block in message.content if block.type == "text").strip()
 
 
-def get_briefing(profile, portfolio, prices, targets, suggestions, client=None, news=None, congress=None) -> str:
+def get_briefing(
+    profile, portfolio, prices, targets, suggestions,
+    client=None, news=None, congress=None, influencers=None,
+) -> str:
     """AI briefing if possible, otherwise the simple fallback. Never crashes the app."""
     try:
-        context = build_context(profile, portfolio, prices, targets, suggestions, news, congress)
+        context = build_context(
+            profile, portfolio, prices, targets, suggestions, news, congress, influencers
+        )
         text = ai_briefing(context, client)
         if text:
             return text

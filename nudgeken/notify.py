@@ -63,6 +63,38 @@ class TelegramBot:
                 continue  # someone else found the bot: ignore them
             taps.append((query["id"], query.get("data", "")))
         return taps
+    def poll(self, poll_seconds: int = 25):
+        """Messages and button taps from YOUR chat. Each event is a dict with a 'kind' key."""
+        updates = self.call(
+            "getUpdates", offset=self.offset, timeout=poll_seconds,
+            allowed_updates=["message", "callback_query"],
+        )
+        events = []
+        for update in updates:
+            self.offset = update["update_id"] + 1
+            if "callback_query" in update:
+                query = update["callback_query"]
+                if str(query["message"]["chat"]["id"]) == self.chat_id:
+                    events.append({"kind": "tap", "id": query["id"], "data": query.get("data", "")})
+            elif "message" in update:
+                msg = update["message"]
+                if str(msg["chat"]["id"]) != self.chat_id:
+                    continue  # strangers are ignored
+                photo = msg.get("photo")
+                events.append({
+                    "kind": "message",
+                    "text": msg.get("text") or msg.get("caption") or "",
+                    "photo_id": photo[-1]["file_id"] if photo else None,  # last = largest size
+                })
+        return events
+
+    def download_file(self, file_id: str) -> bytes:
+        info = self.call("getFile", file_id=file_id)
+        response = self.http.get(
+            f"https://api.telegram.org/file/bot{self.token}/{info['file_path']}", timeout=30
+        )
+        response.raise_for_status()
+        return response.content
 
 
 def describe(s) -> str:
@@ -70,7 +102,7 @@ def describe(s) -> str:
     return f"{t.side.upper()} {t.shares} {t.ticker} (~${t.amount:,.2f})"
 
 
-def format_suggestion(s, news=None, congress=None) -> str:
+def format_suggestion(s, news=None, congress=None, influencers=None) -> str:
     lines = [describe(s), f"Why: {s.reason}"]
     n = (news or {}).get(s.trade.ticker)
     if n and n.count:
@@ -80,7 +112,26 @@ def format_suggestion(s, news=None, congress=None) -> str:
     c = (congress or {}).get(s.trade.ticker)
     if c and c.count:
         lines.append(f"Congress (90 days): {c.buys} buys, {c.sells} sales")
+    i = (influencers or {}).get(s.trade.ticker)
+    if i and i.count:
+        lines.append(f"Influencers (your log): {i.buys} buy, {i.sells} sell calls by {', '.join(i.influencers)}")
     return "\n".join(lines)
+
+
+def send_for_approval(bot, suggestions, briefing: str, news=None, congress=None, influencers=None) -> dict:
+    """Send the briefing, then one message with buttons per allowed suggestion."""
+    bot.send(f"NudgeKen briefing\n\n{briefing}")
+    pending = {}
+    for i, s in enumerate(suggestions):
+        if not s.allowed:
+            continue
+        key = str(i)
+        message_id = bot.send(
+            format_suggestion(s, news, congress, influencers),
+            buttons=[("✅ Approve", f"approve:{key}"), ("❌ Skip", f"skip:{key}")],
+        )
+        pending[key] = (s, message_id)
+    return pending
 
 
 def send_for_approval(bot, suggestions, briefing: str, news=None, congress=None) -> dict:
