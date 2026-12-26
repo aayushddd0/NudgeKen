@@ -65,7 +65,7 @@ python -m venv venv
 venv\Scripts\activate
 pip install -r requirements.txt
 python -m nudgeken.main
-python -m pytest        # 35 tests, all offline (APIs are mocked)
+python -m pytest        # 67 tests, all offline (APIs are mocked)
 ```
 Optional: add `ANTHROPIC_API_KEY=your_key` to a `.env` file for AI-written briefings.
 
@@ -82,4 +82,4 @@ Optional: add `ANTHROPIC_API_KEY=your_key` to a `.env` file for AI-written brief
 - [x] Phone notifications with one-tap approve
 - [ ] Real trading through Robinhood's agentic account, after extended paper testing
 
-> Personal project for learning. Not financial advice.
+> Personal project for learning, run in paper-trading mode. It is a personal tool and is not offered as a public app or service. Not financial advice.
