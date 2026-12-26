@@ -6,6 +6,10 @@ from dotenv import load_dotenv
 from nudgeken.briefing import get_briefing
 from nudgeken.news import news_for
 from nudgeken.congress import ATTRIBUTION, congress_for
+import time
+
+from nudgeken.engine import analyze
+from nudgeken.notify import APPROVAL_MINUTES, TelegramBot, process_taps, send_for_approval
 
 from nudgeken.market_data import get_latest_prices
 from nudgeken.portfolio import Portfolio, Trade, load_portfolio, save_portfolio
@@ -189,7 +193,46 @@ def run_suggestions(profile, portfolio: Portfolio) -> None:
             save_portfolio(portfolio)
             print("  Done.")
 
+def phone_approvals(profile, portfolio: Portfolio) -> None:
+    bot = TelegramBot.from_env()
+    if bot is None:
+        print("\nAdd TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to .env first.")
+        return
+    with_news = ask_yes_no("\nInclude recent news? (about 1 minute)")
+    with_congress = ask_yes_no("Include Congress trades?")
+    print("Analyzing...")
+    try:
+        a = analyze(profile, portfolio, with_news, with_congress)
+    except Exception as error:
+        print(f"Couldn't analyze: {error}")
+        return
 
+    briefing = get_briefing(
+        profile, portfolio, a.prices, a.targets, a.suggestions, news=a.news, congress=a.congress
+    )
+    if a.congress:
+        briefing += f"\n\n{ATTRIBUTION}"
+    pending = send_for_approval(bot, a.suggestions, briefing, a.news, a.congress)
+    if not pending:
+        print("Sent the briefing to your phone. No allowed trades to approve right now.")
+        return
+
+    def on_approve(s):
+        problems = check_trade(profile, portfolio, s.trade, a.prices)  # re-check at tap time
+        if problems:
+            return False, problems[0]
+        portfolio.apply_trade(s.trade)
+        save_portfolio(portfolio)
+        print(f"  Approved from phone: {s.trade.side} {s.trade.shares} {s.trade.ticker}")
+        return True, f"Recorded in your paper portfolio (~${s.trade.amount:,.2f})"
+
+    print(f"Sent {len(pending)} trade(s) to your phone. Waiting up to {APPROVAL_MINUTES} minutes for taps...")
+    print("(Press Ctrl+C to stop waiting early.)")
+    try:
+        process_taps(bot, pending, on_approve, deadline=time.time() + APPROVAL_MINUTES * 60)
+    except KeyboardInterrupt:
+        print("\nStopped waiting.")
+    print("Phone approvals finished.")
 def main() -> None:
     load_dotenv()
     profile = load_profile()
@@ -206,7 +249,8 @@ def main() -> None:
         print("  4. View paper portfolio")
         print("  5. Make a paper trade")
         print("  6. Get suggestions")
-        print("  7. Quit")
+        print("  7. Send suggestions to my phone")
+        print("  8. Quit")
         choice = input("Enter a number: ").strip()
 
         if choice == "1":
@@ -223,15 +267,17 @@ def main() -> None:
             log_changes(old_profile, profile)
             save_profile(profile)
             print("\nLimits updated.")
-        elif choice in ("4", "5", "6"):
+        elif choice in ("4", "5", "6", "7"):
             portfolio = load_portfolio() or setup_portfolio()
             if choice == "4":
                 show_portfolio(profile, portfolio)
             elif choice == "5":
                 paper_trade(profile, portfolio)
-            else:
+            elif choice == "6":
                 run_suggestions(profile, portfolio)
-        elif choice == "7":
+            else:
+                phone_approvals(profile, portfolio)
+        elif choice == "8":
             print("Bye!")
             break
         else:

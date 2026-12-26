@@ -27,6 +27,9 @@ answer can never become a bad trade.
   - **Congress trade context:** recent STOCK Act disclosures for each suggested stock, including how
   many days late they were disclosed. Shown as context only, never as a trade trigger.
   Congress trade data: [Bargo](https://www.bargo.ai/free-apis/congress).
+  - **Phone approvals:** suggestions are sent to Telegram with Approve / Skip buttons. Taps are
+  accepted only from the owner's chat, re-checked against the risk rules at tap time, and expire
+  after 30 minutes.
 
 ## Architecture
 
@@ -74,9 +77,9 @@ Optional: add `ANTHROPIC_API_KEY=your_key` to a `.env` file for AI-written brief
 - [x] AI briefing with offline fallback
 - [ ] Daily loss limit
 - [x] News sentiment signals (from my [news sentiment project](https://github.com/aayushddd0/news-sentiment-signal))
-- [x] Politician-trade influencer signals
-- [ ] Influencer signals
-- [ ] Phone notifications with one-tap approve
+- [x] Politician-trade(Congress trade context (Bargo API))
+- [ ] influencer signals
+- [x] Phone notifications with one-tap approve
 - [ ] Real trading through Robinhood's agentic account, after extended paper testing
 
 > Personal project for learning. Not financial advice.
